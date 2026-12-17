@@ -3,7 +3,7 @@ module.exports = {
     name: 'personal_web',
     script: 'npx',
     args: 'tsx backend/index.ts',
-    cwd: '/var/www/Misaka-Blog-Framework',
+    cwd: __dirname,
     env: {
       NODE_ENV: 'production'
     },

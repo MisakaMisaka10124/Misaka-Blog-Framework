@@ -18,7 +18,7 @@ chmod +x deploy.sh
 sudo ./deploy.sh --source github
 ```
 
-详见 [部署指南](./doc/deploy.md)。
+详见 [部署指南](./doc/deploy.md) 和 [缓存与上线检查](./doc/deploy.md#缓存与上线检查)。
 
 ### 本地开发
 
@@ -36,7 +36,7 @@ npm run dev        # 前端 :5173
 npm run server     # 后端 :3000
 ```
 
-本地安装依赖并开发/构建需要 Node.js 20.19+ 或 22.12+（Vite 8 要求）。运行预构建的生产后端需要 Node.js 18+。
+开发与生产需要 Node.js 22.12+，CI 和容器使用 Node.js 24。请在登录前设置独立的管理员密码和 JWT 密钥。运行 `npm test` 使用隔离数据执行接口测试。
 
 ## 功能
 

@@ -332,7 +332,7 @@ async function loadSettings() {
   try {
     const [configRes, serverConfigRes] = await Promise.all([
       axios.get('/api/admin/config'),
-      axios.get('/api/server-config').catch(() => ({ data: {} }))
+      axios.get('/api/server-config')
     ])
 
     const data = configRes.data
@@ -356,7 +356,9 @@ async function loadSettings() {
     }
 
     // 查找头像
-    avatarPreview.value = serverConfig.defaults?.avatar || defaultAvatar.value
+    maxHeroBackgrounds.value = serverConfig.display?.maxHeroBackgrounds || maxHeroBackgrounds.value
+    avatarUrl.value = serverConfig.defaults?.avatar || defaultAvatar.value
+    avatarPreview.value = avatarUrl.value
   } catch (e: any) {
     error.value = '加载设置失败: ' + (e.response?.data?.error || e.message)
   } finally {
@@ -484,6 +486,7 @@ async function handleSave() {
       }
     })
 
+    avatarFile.value = null
     success.value = '设置保存成功'
   } catch (e: any) {
     error.value = '保存失败: ' + (e.response?.data?.error || e.message)
@@ -492,26 +495,7 @@ async function handleSave() {
   }
 }
 
-// 加载服务器配置
-async function loadServerConfig() {
-  try {
-    const { data } = await axios.get('/api/server-config')
-    if (data.display?.maxHeroBackgrounds) {
-      maxHeroBackgrounds.value = data.display.maxHeroBackgrounds
-    }
-    if (data.defaults?.avatar) {
-      defaultAvatar.value = data.defaults.avatar
-    }
-  } catch {
-    // 使用默认值
-  }
-}
-
-// 生命周期
-onMounted(() => {
-  loadSettings()
-  loadServerConfig()
-})
+onMounted(loadSettings)
 </script>
 
 <style scoped>

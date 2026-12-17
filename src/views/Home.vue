@@ -6,7 +6,7 @@
         <GlassCard class="home__profile-card">
           <!-- 头像居中 -->
           <div class="home__profile-header">
-            <img :src="defaultAvatar" alt="avatar" class="home__avatar" decoding="async" />
+            <img v-if="defaultAvatar" :src="optimizedImage(defaultAvatar)" @error="fallbackImage" width="80" height="80" alt="avatar" class="home__avatar" decoding="async" />
             <h2 class="home__profile-name">{{ config.siteTitle || 'Misaka10124' }}</h2>
             <p class="home__profile-tagline">{{ config.hero?.subtitle || config.welcomeMessage }}</p>
           </div>
@@ -28,12 +28,12 @@
             <a
               v-for="link in config.socialLinks"
               :key="link.platform"
-              :href="socialUrl(link)"
+              :href="publicLink(socialUrl(link))"
               :target="link.platform === 'email' ? undefined : '_blank'"
               rel="noopener"
               class="home__social-icon"
             >
-              <img :src="`/images/social/${link.icon}.svg`" :alt="link.platform" />
+              <img :src="link.icon?.startsWith('https://') ? link.icon : `/images/social/${link.icon}.svg`" width="24" height="24" decoding="async" :alt="link.platform" />
             </a>
           </div>
         </GlassCard>
@@ -43,7 +43,7 @@
       <section class="home__posts" v-if="loading || loadError || posts.length">
         <h2 class="home__section-title">最新文章</h2>
         <div v-if="loading" class="home__status">加载中...</div>
-        <div v-else-if="loadError" class="home__status">文章加载失败，请稍后重试</div>
+        <LoadError v-else-if="loadError" @retry="loadData">文章加载失败</LoadError>
         <div v-else class="home__posts-list">
           <PostCard v-for="post in pagedPosts" :key="post.slug" :post="post" />
         </div>
@@ -68,6 +68,8 @@
 </template>
 
 <script setup lang="ts">
+import LoadError from '../components/LoadError.vue'
+import { publicLink, getSiteConfig, getServerConfig, optimizedImage, fallbackImage } from '../composables/siteConfig'
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 import GlassCard from '../components/GlassCard.vue'
@@ -86,7 +88,7 @@ const loading = ref(true)
 const loadError = ref(false)
 const currentPage = ref(1)
 const pageSize = ref(5)
-const defaultAvatar = ref('/images/avatars/avatar1.jpg')
+const defaultAvatar = ref('')
 
 function socialUrl(link: { platform: string; url: string }): string {
   if (link.platform === 'email') {
@@ -115,12 +117,13 @@ const pageNumbers = computed(() => {
 })
 
 async function loadData() {
+  loading.value = true
+  loadError.value = false
   try {
-    const lang = localStorage.getItem('site_lang') || 'zh_cn'
     const [configRes, indexRes, serverConfigRes] = await Promise.all([
-      axios.get(`/api/config?lang=${encodeURIComponent(lang)}`).catch(() => ({ data: config.value })),
-      axios.get('/api/posts/index'),
-      axios.get('/api/server-config').catch(() => ({ data: {} })),
+      getSiteConfig().catch(() => ({ data: config.value })),
+      axios.get('/api/posts/index').catch(() => { loadError.value = true; return { data: { posts: [] } } }),
+      getServerConfig().catch(() => ({ data: {} })),
     ])
     config.value = configRes.data
     posts.value = indexRes.data.posts || []
@@ -129,9 +132,7 @@ async function loadData() {
     if (serverConfigRes.data.display?.homePostsPerPage) {
       pageSize.value = serverConfigRes.data.display.homePostsPerPage
     }
-    if (serverConfigRes.data.defaults?.avatar) {
-      defaultAvatar.value = serverConfigRes.data.defaults.avatar
-    }
+    defaultAvatar.value = serverConfigRes.data.defaults?.avatar || '/images/avatars/avatar.jpg'
   } catch (e) {
     console.warn('Failed to load data:', e)
     loadError.value = true

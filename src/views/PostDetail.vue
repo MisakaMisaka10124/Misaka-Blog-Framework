@@ -37,12 +37,13 @@
 
   <!-- 错误状态 -->
   <div v-else class="post-detail__error">
-    <p>文章不存在或加载失败</p>
+    <LoadError @retry="loadPost">文章不存在或加载失败</LoadError>
     <router-link to="/">返回首页</router-link>
   </div>
 </template>
 
 <script setup lang="ts">
+import LoadError from '../components/LoadError.vue'
 import { ref, computed, nextTick, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
@@ -90,20 +91,13 @@ async function loadPost() {
     if (route.params.slug !== slug) return
     post.value = data
 
-    // 新版后端直接返回 HTML；旧版后端仍通过 Markdown 渲染接口回退。
-    let html = data.html
-    if (!html && data.content) {
-      const renderRes = await axios.post('/api/md/render', { markdown: data.content })
-      if (route.params.slug !== slug) return
-      html = renderRes.data.html || renderRes.data
-    }
-    if (html) {
-      renderedHtml.value = html.replace(/<img\b/gi, '<img loading="lazy" decoding="async"')
+    if (data.html) {
+      renderedHtml.value = data.html
 
       // 渲染完成后给 heading 补 id（用于 TOC 跳转）
       await nextTick()
       requestAnimationFrame(() => {
-        document.querySelectorAll('.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4').forEach((h) => {
+        document.querySelectorAll('.markdown-body h1, .markdown-body h2, .markdown-body h3, .markdown-body h4, .markdown-body h5, .markdown-body h6').forEach((h) => {
           const text = h.textContent || ''
           h.id = text
             .toLowerCase()

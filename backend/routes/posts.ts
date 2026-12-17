@@ -1,3 +1,6 @@
+import { randomUUID } from 'node:crypto';
+import { parsePost } from '../utils/frontmatter';
+import { publicJson } from '../utils/cache';
 import { Router } from 'express';
 import multer from 'multer';
 import fs from 'fs';
@@ -9,14 +12,12 @@ import { renderMarkdown } from '../utils/md_html';
 import { generateSlug } from '../utils/slug';
 import { verifyToken } from '../middleware/auth';
 import { createDataLimiter } from '../utils/rate_limit';
-import { compressUploadedImage } from '../utils/image_compression';
+import { compressUploadedImage, encodeWebp } from '../utils/image_compression';
 
 const dataLimiter = createDataLimiter();
 
 const router = Router();
 const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
-const getConfig = () => JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
 // 图片目录正则
 const IMAGE_RE = /\.(jpg|jpeg|png|gif|webp|svg|avif|tif|tiff|bmp)$/i;
@@ -37,29 +38,58 @@ const storage = multer.diskStorage({
     }
   },
   filename: (req, file, cb) => {
-    // 空格替换为连字符，避免 markdown 解析截断 URL
-    const sanitized = file.originalname.replace(/\s+/g, '-');
-    const name = IMAGE_RE.test(file.originalname)
-      ? `${Date.now()}-${sanitized}`
-      : sanitized;
-    cb(null, name);
+    cb(null, Date.now() + '-' + randomUUID() + path.extname(file.originalname).toLowerCase());
   }
 });
-const upload = multer({ storage, defParamCharset: 'utf8', limits: { fileSize: MAX_UPLOAD_BYTES } });
-const imageUpload = multer({
+const upload = multer({
   storage,
   defParamCharset: 'utf8',
   limits: { fileSize: MAX_UPLOAD_BYTES },
+  fileFilter(_req, file, cb) {
+    const allowed = file.fieldname === 'file' ? /\.md$/i : IMAGE_RE;
+    if (allowed.test(file.originalname)) cb(null, true);
+    else cb(Object.assign(new Error('文件类型错误'), { status: 400 }));
+  },
 });
 
+router.param('slug', (_req, res, next, slug) => {
+  if (!isSlug(slug)) return res.status(400).json({ error: '文章标识无效' });
+  next();
+});
+
+function isSlug(slug: unknown): slug is string {
+  return typeof slug === 'string' && /^[^./\\\0][^/\\\0]*$/.test(slug);
+}
+
+function validPost(content: unknown) {
+  if (!content || typeof content !== 'string') return false;
+  try {
+    parsePost(content);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+async function prepareCover(file: Express.Multer.File) {
+  await compressUploadedImage(file);
+  const thumbnail = await encodeWebp(file.path, 'thumbnail');
+  await fs.promises.writeFile(file.path + '.thumb.webp', thumbnail);
+}
+
 function handleImageUpload(req: any, res: any, next: any) {
-  imageUpload.single('image')(req, res, (error: any) => {
+  upload.single('image')(req, res, (error: any) => {
     if (error) {
       const status = error.code === 'LIMIT_FILE_SIZE' ? 413 : 400;
       const message = status === 413 ? '上传图片不能超过 50 MB' : error.message;
       return res.status(status).json({ error: message });
     }
     if (!req.file) return next();
+    const slug = req.body.slug ?? '_temp';
+    if (!isSlug(slug) || (slug !== '_temp' && !readIndex().posts.some(post => post.slug === slug))) {
+      fs.rmSync(req.file.path, { force: true });
+      return res.status(400).json({ error: '文章标识无效' });
+    }
     compressUploadedImage(req.file)
       .then(next)
       .catch((compressionError: Error) => {
@@ -76,6 +106,9 @@ function moveImageToSlugDir(tempPath: string, slug: string, filename: string, mo
   if (!fs.existsSync(slugDir)) fs.mkdirSync(slugDir, { recursive: true });
   const destPath = path.join(slugDir, filename);
   fs.renameSync(tempPath, destPath);
+  if (fs.existsSync(tempPath + '.thumb.webp')) {
+    fs.renameSync(tempPath + '.thumb.webp', destPath + '.thumb.webp');
+  }
   return `/images/posts/${month}/images/${slug}/${filename}`;
 }
 
@@ -118,7 +151,6 @@ function writeFrontmatterField(slug: string, field: string, value: string, month
   fs.writeFileSync(filePath, content, 'utf-8');
 }
 
-
 /**
  * @openapi
  * /api/posts/upload:
@@ -158,13 +190,21 @@ router.post('/upload', verifyToken, upload.fields([
   { name: 'cover', maxCount: 1 }
 ]), async (req: any, res) => {
   const files = req.files as { [fieldname: string]: Express.Multer.File[] };
-  if (!files?.file?.[0]) return res.status(400).json({ error: '没有 Markdown 文件上传' });
+  if (!files?.file?.[0]) {
+    if (files?.cover?.[0]) fs.rmSync(files.cover[0].path, { force: true });
+    return res.status(400).json({ error: '没有 Markdown 文件上传' });
+  }
 
   const mdFile = files.file[0];
   const coverFile = files.cover?.[0];
+  if (!validPost(fs.readFileSync(mdFile.path, 'utf8'))) {
+    fs.rmSync(mdFile.path, { force: true });
+    if (coverFile) fs.rmSync(coverFile.path, { force: true });
+    return res.status(400).json({ error: '文章为空或 YAML 格式错误' });
+  }
   if (coverFile) {
     try {
-      await compressUploadedImage(coverFile);
+      await prepareCover(coverFile);
     } catch (error: any) {
       for (const uploadedFiles of Object.values(files)) {
         for (const file of uploadedFiles) fs.rmSync(file.path, { force: true });
@@ -175,7 +215,7 @@ router.post('/upload', verifyToken, upload.fields([
 
   // 自动生成哈希 slug
   const slug = generateSlug(mdFile.originalname);
-  const monthDir = getMonthDir(new Date().toISOString());
+  const monthDir = path.basename(mdFile.destination);
 
   // 将 md 文件重命名为 slug.md（Multer 已存到月份目录）
   const postsDir = path.join(__dirname, '../data/posts', monthDir);
@@ -200,17 +240,14 @@ router.post('/upload', verifyToken, upload.fields([
       if (fs.statSync(tempPath).isFile() && mdContent.includes(`/images/posts/images/_temp/${f}`)) {
         const newUrl = moveImageToSlugDir(tempPath, slug, f, monthDir);
         // 替换 md 内容中的 _temp URL 为真实 slug URL
-        mdContent = mdContent.replace(`/images/posts/images/_temp/${f}`, newUrl);
+        mdContent = mdContent.replaceAll(`/images/posts/images/_temp/${f}`, newUrl);
       }
     }
     fs.writeFileSync(newMdPath, mdContent, 'utf-8');
-    if (fs.readdirSync(tempDir).length === 0) {
-      try { fs.rmdirSync(tempDir); } catch {}
-    }
   }
 
   // 处理标签（从表单和 frontmatter 两处获取，取并集）
-  const tagsStr = req.body.tags || '';
+  const tagsStr = typeof req.body.tags === 'string' ? req.body.tags : '';
   const formTags = tagsStr.split(',').map((t: string) => t.trim()).filter(Boolean);
 
   // 更新文章索引（在写入 cover 之后，这样索引能读到 cover）
@@ -338,7 +375,7 @@ router.get('/search', dataLimiter, (req, res) => {
 router.get('/index', dataLimiter, (req, res) => {
   try {
     const index = readIndex();
-    res.json(index);
+    publicJson(req, res, index);
   } catch (e) {
     res.status(500).json({ error: '索引读取失败' });
   }
@@ -539,18 +576,20 @@ router.put('/:slug', verifyToken, (req: any, res, next) => {
   }
 }, async (req: any, res) => {
   const { slug } = req.params;
-  const content = req.body.content;
+  const content = req.body?.content;
+  if (!validPost(content)) {
+    if (req.file) fs.rmSync(req.file.path, { force: true });
+    return res.status(400).json({ error: '文章为空或 YAML 格式错误' });
+  }
 
   if (req.file) {
     try {
-      await compressUploadedImage(req.file);
+      await prepareCover(req.file);
     } catch (error: any) {
       fs.rmSync(req.file.path, { force: true });
       return res.status(400).json({ error: error.message || '封面图片压缩失败' });
     }
   }
-
-  if (!content) return res.status(400).json({ error: '内容不能为空' });
 
   // 从索引获取文章的月份目录
   const index = readIndex();

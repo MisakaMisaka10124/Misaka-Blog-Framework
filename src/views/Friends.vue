@@ -10,25 +10,25 @@
         class="friends__card"
       >
         <div class="friends__card-inner">
-          <img :src="friend.avatar" :alt="friend.name" class="friends__avatar" loading="lazy" decoding="async" />
+          <img :src="friend.avatar" :alt="friend.name" class="friends__avatar" width="64" height="64" loading="lazy" decoding="async" />
           <div class="friends__info">
             <h3 class="friends__name">{{ friend.name }}</h3>
             <p class="friends__desc">{{ friend.desc }}</p>
           </div>
-          <a :href="friend.url" target="_blank" rel="noopener" class="friends__visit-btn">
+          <a :href="publicLink(friend.url)" target="_blank" rel="noopener" class="friends__visit-btn">
             访问
           </a>
         </div>
       </GlassCard>
     </div>
 
-    <div v-if="!friends.length && !loading" class="friends__empty">暂无友链</div>
+    <div v-if="!friends.length && !loading && !configUnavailable" class="friends__empty">暂无友链</div>
   </div>
 </template>
 
 <script setup lang="ts">
+import { publicLink, getSiteConfig, configUnavailable } from '../composables/siteConfig'
 import { ref, onMounted } from 'vue'
-import axios from 'axios'
 import GlassCard from '../components/GlassCard.vue'
 import type { FriendLink } from '../types'
 
@@ -37,7 +37,7 @@ const loading = ref(true)
 
 async function loadFriends() {
   try {
-    const { data } = await axios.get('/api/friendlinks')
+    const { data } = await getSiteConfig()
     friends.value = data.friendLinks || []
   } catch (e) {
     console.warn('Failed to load friend links:', e)

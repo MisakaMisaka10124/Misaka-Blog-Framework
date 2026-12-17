@@ -6,7 +6,7 @@
 
 | 依赖 | 最低版本 | 说明 |
 |------|----------|------|
-| **Node.js** | 18+ | 预构建后端运行最低版本；本地开发/构建需 20.19+ 或 22.12+ |
+| **Node.js** | 22.12+ | 开发与生产使用同一最低版本，建议使用 Node.js 24 |
 
 > curl 和 tar 系统一般自带，脚本会自动检测
 
@@ -26,14 +26,14 @@
 ### Ubuntu / Debian
 
 ```bash
-curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
 sudo apt install -y nodejs
 ```
 
 ### CentOS / RHEL / Fedora
 
 ```bash
-curl -fsSL https://rpm.nodesource.com/setup_20.x | sudo bash -
+curl -fsSL https://rpm.nodesource.com/setup_24.x | sudo bash -
 sudo yum install -y nodejs
 ```
 
@@ -52,7 +52,7 @@ brew install node
 ### 验证
 
 ```bash
-node -v  # 应显示 v18+ 或 v20+
+node -v  # 应显示 v22.12+
 npm -v   # 自动随 Node.js 安装
 ```
 
@@ -135,7 +135,7 @@ sudo ./deploy.sh --source github  # 海外 GitHub 源
 
 ```bash
 # 1. 确保已安装依赖（见上方"安装依赖"章节）
-node -v    # 需要 v18+
+node -v    # 需要 v22.12+
 npm -v     # 需要 9+
 
 # 2. 下载部署脚本（如果还没有）
@@ -184,7 +184,7 @@ sudo ./deploy.sh --mode pm2 --source github
 
 ```bash
 # 1. 确保已安装依赖（见上方"安装依赖"章节）
-node -v              # 需要 v18+（构建时需要）
+node -v              # 需要 v22.12+（构建时需要）
 docker --version     # 需要 Docker
 docker compose version  # 需要 Docker Compose V2
 
@@ -234,12 +234,12 @@ sudo ./deploy.sh --mode docker --source github
 1. **下载 Release**
    ```bash
    # 国内服务器（Gitee）
-   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/dist.tar.gz
-   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/backend.tar.gz
+   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/dist.tar.gz
+   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/backend.tar.gz
 
    # 海外服务器（GitHub）
-   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/dist.tar.gz
-   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/backend.tar.gz
+   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/dist.tar.gz
+   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/backend.tar.gz
    ```
 
 2. **解压文件**
@@ -270,12 +270,12 @@ sudo ./deploy.sh --mode docker --source github
 1. **下载 Release**
    ```bash
    # 国内服务器（Gitee）
-   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/dist.tar.gz
-   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/backend.tar.gz
+   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/dist.tar.gz
+   wget https://gitee.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/backend.tar.gz
 
    # 海外服务器（GitHub）
-   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/dist.tar.gz
-   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.5/backend.tar.gz
+   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/dist.tar.gz
+   wget https://github.com/MisakaMisaka10124/Misaka-Blog-Framework/releases/download/v1.3.6/backend.tar.gz
    ```
 
 2. **解压文件**
@@ -551,8 +551,46 @@ docker compose up -d --build
 1. 更新 `package.json` 和 `package-lock.json` 的版本号。
 2. 在 `doc/update/` 新增更新日志，并更新 `doc/update/index.md`。
 3. 运行构建和功能检查，提交并推送到 `main`。
-4. 创建并推送 `v主.次.修订` tag，例如 `git tag v1.3.5 && git push origin v1.3.5`。
-5. GitHub Actions 会构建前后端压缩包并创建 GitHub Release；Gitee 同步工作流随后同步代码和 Release 附件。
+4. 创建并推送 `v主.次.修订` tag，例如 `git tag v1.3.6 && git push origin v1.3.6`。
+5. `main` 推送会同步同名分支。推送版本标签后，GitHub Actions 在构建、类型检查、接口测试和 GitHub Release 上传完成后，通过 `workflow_call` 同步该标签和三个附件。使用默认令牌创建的发行版不会触发另一次 [release 工作流](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)。
+6. 在 GitHub Actions 仓库密钥中设置有目标仓库推送与发布权限的 `GITEE_TOKEN`。分支或标签冲突会停止同步。重试可在主分支手动运行 **Sync to Gitee**，留空只同步主分支，输入标签则校验 GitHub 附件并同步该版本。已有同名文件只在内容相同时跳过。
+
+## 缓存与上线检查
+
+建议使用 `deploy.sh --mode pm2` 和 Nginx。Docker Compose 作为容器部署选项保留。源码构建使用根目录 Dockerfile，发行包使用 `.github/Dockerfile.release` 配合预构建的 dist。两种方式使用同一份 `nginx.conf` 模板。升级不会覆盖已经启用的站点配置，请先用 `nginx -T` 核对实际域名、路径、代理端口及缓存头，合并模板时保留已有 TLS 配置，通过 `nginx -t` 后再重载。新站点先启动 HTTP，再用 Certbot 配置证书。
+
+升级旧版本时，检查访问日志中异常的语言参数，轮换 `jwt.secret`，并重启后端使旧会话失效。可用 `openssl rand -hex 32` 在服务器本地生成密钥。不要将其写入仓库。原有示例密码和密钥无法用于后台登录。修改管理密码也会使旧令牌失效。
+
+### Cloudflare Cache Rules
+
+以下规则示例仅覆盖公开内容。按实际域名调整，保留完整查询字符串。先移除冲突的强制 TTL 和全站缓存规则，再为以下表达式设置 **Eligible for cache**，边缘和浏览器 TTL 都遵从源站响应头。对未携带明确缓存头的响应选择绕过缓存。
+
+```text
+(http.host eq "me.bang-dream.icu" and http.request.method in {"GET" "HEAD"}
+ and not any(http.request.headers.names[*] eq "authorization")
+ and (http.request.uri.path in {"/" "/index.html" "/about" "/friends" "/categories" "/search"
+       "/api/config" "/api/server-config" "/api/posts/index" "/api/tags" "/api/friendlinks"}
+      or starts_with(http.request.uri.path, "/post/")
+      or starts_with(http.request.uri.path, "/categories/")
+      or starts_with(http.request.uri.path, "/assets/")
+      or starts_with(http.request.uri.path, "/images/")))
+```
+
+为以下表达式设置 **Bypass cache**，并将其放在可能冲突的规则之后。不要缓存后台、登录、验证码、访客 IP 和写入接口。
+
+```text
+(http.host eq "me.bang-dream.icu" and
+ (any(http.request.headers.names[*] eq "authorization")
+  or not http.request.method in {"GET" "HEAD"}
+  or starts_with(http.request.uri.path, "/admin")
+  or starts_with(http.request.uri.path, "/login")
+  or (starts_with(http.request.uri.path, "/api/")
+      and not http.request.uri.path in {"/api/config" "/api/server-config" "/api/posts/index" "/api/tags" "/api/friendlinks"})))
+```
+
+HTML 的浏览器缓存每次校验，Cloudflare 缓存 60 秒，允许后台重新验证 600 秒。通过单独的 CDN 响应头避免 [s-maxage 与 stale-while-revalidate 的冲突](https://developers.cloudflare.com/cache/concepts/cache-control/)。五个匿名只读接口缓存 60 秒，允许后台重新验证 300 秒。后台保存后应用内缓存立即刷新，公共 HTTP 缓存自然过期。带哈希的资源缓存一年，带时间戳的图片缓存 30 天，原路径图片缓存一天。
+
+检查 Brotli 压缩和 Smart Tiered Cache 是否可用。发布时清理旧 HTML 和受影响的 API 缓存。对同一公开 URL 连续请求两次，检查 `CF-Cache-Status`、`Age` 与 `Cache-Control`，确认命中。登录和访客接口应保持绕过缓存。
 
 ## 目录结构
 

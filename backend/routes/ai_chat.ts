@@ -1,3 +1,5 @@
+import { getConfig } from '../services/config';
+import { createDataLimiter } from '../utils/rate_limit';
 import { Router } from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -5,9 +7,6 @@ import rateLimit from 'express-rate-limit';
 import { generateCaptcha, verifyCaptcha } from '../utils/verify';
 
 const router = Router();
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
-
-const getConfig = () => JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
 // 配置限流
 const configForLimit = getConfig();
@@ -24,7 +23,7 @@ const chatLimiter = rateLimit({
  *     tags: [AI Chat]
  *     summary: 获取聊天验证码
  */
-router.get('/captcha', (req, res) => {
+router.get('/captcha', createDataLimiter(), (req, res) => {
     res.json(generateCaptcha());
 });
 
@@ -52,7 +51,7 @@ router.get('/captcha', (req, res) => {
  *         description: 请求过于频繁
  */
 router.post('/', chatLimiter, async (req, res) => {
-    const { message, captchaId, captchaText } = req.body;
+    const { message, captchaId, captchaText } = req.body ?? {};
     
     if (!verifyCaptcha(captchaId, captchaText)) {
         return res.status(400).json({ error: '验证码错误' });

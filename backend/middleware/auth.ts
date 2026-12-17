@@ -1,9 +1,5 @@
+import { getConfig } from '../services/config';
 import jwt from 'jsonwebtoken';
-import fs from 'fs';
-import path from 'path';
-
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
-const getConfig = () => JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
 /**
  * JWT 认证中间件
@@ -21,7 +17,9 @@ export function verifyToken(req: any, res: any, next: any) {
   const token = authHeader.split(' ')[1];
 
   try {
-    const payload = jwt.verify(token, getConfig().jwt.secret);
+    const secret = getConfig().jwt.secret;
+    if (!secret || secret === 'YOUR_JWT_SECRET_HERE') return res.status(503).json({ error: '请配置 JWT 密钥' });
+    const payload = jwt.verify(token, secret, { algorithms: ['HS256'] });
     req.user = payload;
     next();
   } catch (e: any) {

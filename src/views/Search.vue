@@ -25,7 +25,8 @@
       </button>
     </div>
 
-    <!-- 搜索结果 -->
+    <LoadError v-if="searchError" @retry="doSearch">搜索失败</LoadError>
+    <LoadError v-if="tagsError" @retry="loadTags">标签加载失败</LoadError>
     <div class="search__results" v-if="searched">
       <p class="search__count">找到 {{ results.length }} 篇文章</p>
       <div class="search__list" v-if="results.length">
@@ -45,6 +46,8 @@
 </template>
 
 <script setup lang="ts">
+import LoadError from '../components/LoadError.vue'
+import { getServerConfig } from '../composables/siteConfig'
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 import PostCard from '../components/PostCard.vue'
@@ -53,6 +56,8 @@ import type { PostMeta } from '../types'
 const query = ref('')
 const selectedTag = ref('')
 const results = ref<PostMeta[]>([])
+const searchError = ref(false)
+const tagsError = ref(false)
 const searched = ref(false)
 const allTags = ref<{ tag: string; count: number }[]>([])
 const currentPage = ref(1)
@@ -82,6 +87,7 @@ function debouncedSearch() {
 }
 
 async function doSearch() {
+  searchError.value = false
   const requestId = ++searchRequestId
   const params: Record<string, string> = {}
   if (query.value.trim()) params.q = query.value.trim()
@@ -100,7 +106,10 @@ async function doSearch() {
     searched.value = true
     currentPage.value = 1
   } catch (e) {
-    if (requestId === searchRequestId) console.warn('Search failed:', e)
+    if (requestId === searchRequestId) {
+      searched.value = false
+      searchError.value = true
+    }
   }
 }
 
@@ -110,18 +119,19 @@ function toggleTag(tag: string) {
 }
 
 async function loadTags() {
+  tagsError.value = false
   try {
     const { data } = await axios.get('/api/tags')
     allTags.value = data.tags || []
   } catch (e) {
-    console.warn('Failed to load tags:', e)
+    tagsError.value = true
   }
 }
 
 // 加载服务器配置
 async function loadServerConfig() {
   try {
-    const { data } = await axios.get('/api/server-config')
+    const { data } = await getServerConfig()
     if (data.display?.searchResultsPerPage) {
       pageSize.value = data.display.searchResultsPerPage
     }

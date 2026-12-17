@@ -1,11 +1,9 @@
+import { getConfig, saveConfig } from '../services/config';
 import { Router } from 'express';
-import fs from 'fs';
-import path from 'path';
 import { verifyToken } from '../middleware/auth';
 import { generateCaptcha, verifyCaptcha } from '../utils/verify';
 
 const router = Router();
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
 
 // 所有账户路由都需要认证
 router.use(verifyToken);
@@ -27,7 +25,7 @@ router.use(verifyToken);
  */
 router.get('/', (req: any, res) => {
   try {
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = getConfig();
     res.json({
       username: config.admin.username
     });
@@ -70,9 +68,9 @@ router.put('/username', (req, res) => {
       return res.status(400).json({ error: '请输入新用户名' });
     }
 
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = structuredClone(getConfig());
     config.admin.username = newUsername.trim();
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    saveConfig(config);
 
     res.json({ message: '用户名修改成功', username: newUsername.trim() });
   } catch (e) {
@@ -125,7 +123,7 @@ router.put('/password', (req, res) => {
       return res.status(400).json({ error: '请输入当前密码' });
     }
 
-    if (!newPassword) {
+    if (typeof newPassword !== 'string' || !newPassword.trim() || newPassword === 'YOUR_PASSWORD_HERE') {
       return res.status(400).json({ error: '请输入新密码' });
     }
 
@@ -137,14 +135,16 @@ router.put('/password', (req, res) => {
       return res.status(400).json({ error: '验证码错误或已过期' });
     }
 
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = structuredClone(getConfig());
 
     if (currentPassword !== config.admin.password) {
       return res.status(401).json({ error: '当前密码错误' });
     }
 
     config.admin.password = newPassword;
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    // 更改密码后同时注销已有会话。
+    config.jwt.secret = crypto.randomUUID() + crypto.randomUUID();
+    saveConfig(config);
 
     res.json({ message: '密码修改成功，请重新登录' });
   } catch (e) {

@@ -10,11 +10,13 @@
     </div>
 
     <div v-else-if="loading" class="category-detail__status">加载中...</div>
+    <LoadError v-else-if="loadError" @retry="loadPosts()"/>
     <div v-else class="category-detail__status">该标签下暂无文章</div>
   </div>
 </template>
 
 <script setup lang="ts">
+import LoadError from '../components/LoadError.vue'
 import { ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import axios from 'axios'
@@ -24,6 +26,7 @@ import type { PostMeta } from '../types'
 const route = useRoute()
 const tag = ref(route.params.tag as string)
 const posts = ref<PostMeta[]>([])
+const loadError = ref(false)
 const loading = ref(true)
 let loadRequestId = 0
 
@@ -32,12 +35,13 @@ async function loadPosts(nextTag = route.params.tag as string) {
   tag.value = nextTag
   posts.value = []
   loading.value = true
+  loadError.value = false
   try {
     const { data } = await axios.get(`/api/tags/${encodeURIComponent(tag.value)}`)
     if (requestId !== loadRequestId) return
     posts.value = data.posts || []
   } catch (e) {
-    if (requestId === loadRequestId) console.warn('Failed to load tag posts:', e)
+    if (requestId === loadRequestId) loadError.value = true
   } finally {
     if (requestId === loadRequestId) loading.value = false
   }

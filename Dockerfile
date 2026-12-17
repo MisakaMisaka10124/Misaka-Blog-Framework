@@ -1,6 +1,6 @@
 # 多阶段构建
 # 构建前端
-FROM node:20-alpine AS builder
+FROM node:24-alpine AS builder
 WORKDIR /app
 COPY package*.json ./
 RUN npm ci
@@ -8,12 +8,13 @@ COPY . .
 RUN npm run build
 
 # 运行
-FROM node:20-alpine
+FROM node:24-alpine
 WORKDIR /app
 
 # 只复制运行需要的文件
 COPY package*.json ./
-RUN npm ci --production
+RUN npm ci --omit=dev
+ENV NODE_ENV=production
 
 # 复制后端代码
 COPY backend/ ./backend/

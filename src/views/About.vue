@@ -21,8 +21,10 @@
 </template>
 
 <script setup lang="ts">
+import { getSiteConfig } from '../composables/siteConfig'
 import { ref, onMounted } from 'vue'
 import axios from 'axios'
+import DOMPurify from 'dompurify'
 import { marked } from 'marked'
 import GlassCard from '../components/GlassCard.vue'
 
@@ -36,21 +38,21 @@ function countryFlag(code: string): string {
 }
 
 onMounted(async () => {
-  const lang = localStorage.getItem('site_lang') || 'zh_cn'
-  const configTask = axios.get(`/api/config?lang=${encodeURIComponent(lang)}`)
+  await getSiteConfig()
     .then(({ data }) => {
       const rawContent = data.aboutContent || data.about || ''
-      content.value = marked(rawContent) as string
+      content.value = DOMPurify.sanitize(marked(rawContent, { async: false }), { USE_PROFILES: { html: true } })
     })
     .catch(() => {
       // 静默失败，使用默认内容
       content.value = '<h2>Hi there</h2><p>欢迎来到我的个人空间。</p>'
     })
-  const visitorTask = axios.get('/api/visitor/record')
+  const record = () => axios.get('/api/visitor/record')
     .then(({ data }) => { visitor.value = data })
     .catch(() => { /* 统计失败不影响关于页内容 */ })
 
-  await Promise.all([configTask, visitorTask])
+  if (window.requestIdleCallback) window.requestIdleCallback(record, { timeout: 2000 })
+  else setTimeout(record, 0)
 })
 </script>
 

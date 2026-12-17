@@ -12,21 +12,42 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    if: "!github.event.deleted"
     steps:
       - name: Checkout code
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '24'
           cache: 'npm'
+
+      - name: Prepare release notes
+        run: |
+          node --input-type=module <<'NODE'
+          import { readFileSync, writeFileSync, readdirSync } from 'node:fs'
+          const tag = 'v' + JSON.parse(readFileSync('package.json', 'utf8')).version
+          if (tag !== process.env.GITHUB_REF_NAME) throw new Error('Tag and package version differ')
+          const notes = readdirSync('doc/update')
+            .filter(name => name.endsWith('.md'))
+            .map(name => readFileSync('doc/update/' + name, 'utf8'))
+            .flatMap(text => text.split(/^## /m))
+            .find(section => section.startsWith(tag + ' - '))
+          if (!notes) throw new Error('Missing changelog for ' + tag)
+          writeFileSync('release-notes.md', '## ' + notes.trim() + '\n')
+          NODE
 
       - name: Install dependencies
         run: npm ci
 
       - name: Build frontend
         run: npm run build
+
+      - name: Check types and API behavior
+        run: |
+          npx tsc --noEmit
+          npm test
 
       - name: Prepare dist package
         run: |
@@ -41,17 +62,17 @@ jobs:
           cp backend/data/langrage/site_config_zh_hk.example.json backend/data/langrage/site_config_zh_hk.json
           cp backend/data/langrage/site_config_en_us.example.json backend/data/langrage/site_config_en_us.json
 
+          # Release 已包含构建产物，运行镜像无需源码和构建工具。
+          cp .github/Dockerfile.release Dockerfile
+          sed -i '/^dist$/d' .dockerignore
+
           # 创建 backend 压缩包
           # 排除 example 源文件和用户可能修改的数据
           tar -czf backend.tar.gz \
             --exclude='backend/data/config/*.example.json' \
-            --exclude='backend/data/config/visitor_stats.json' \
+            --exclude='backend/data/config/*_stats.json' \
             --exclude='backend/data/langrage/*.example.json' \
-            --exclude='backend/data/posts/**/*.md' \
-            --exclude='backend/data/posts/post_index.json' \
-            --exclude='backend/data/posts/tags/*.json' \
-            --exclude='backend/data/posts/images' \
-            --exclude='backend/data/posts/*/images' \
+            --exclude='backend/data/posts' \
             --exclude='backend/data/images/uploads' \
             --exclude='node_modules' \
             --exclude='.git' \
@@ -59,6 +80,8 @@ jobs:
             package.json \
             package-lock.json \
             ecosystem.config.js \
+            nginx.conf \
+            .dockerignore \
             docker-compose.yml \
             Dockerfile
 
@@ -74,4 +97,15 @@ jobs:
             dist.tar.gz
             backend.tar.gz
             checksums-sha256.txt
-          generate_release_notes: true
+          fail_on_unmatched_files: true
+          body_path: release-notes.md
+
+  sync-release:
+    needs: build
+    permissions:
+      contents: read
+    uses: ./.github/workflows/sync-to-gitee.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      GITEE_TOKEN: ${{ secrets.GITEE_TOKEN }}

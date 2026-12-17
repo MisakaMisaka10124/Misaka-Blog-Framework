@@ -1,3 +1,4 @@
+import { getConfig, getSiteConfig, updateSiteConfigs, saveConfig } from '../services/config';
 import { Router } from 'express';
 import multer from 'multer';
 import fs from 'fs';
@@ -10,9 +11,6 @@ const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
 
 // 所有 admin 路由都需要认证
 router.use(verifyToken);
-
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
-const getConfig = () => JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
 // 图片目录正则
 const IMAGE_RE = /\.(jpg|jpeg|png|gif|webp|svg|avif|tif|tiff|bmp)$/i;
@@ -45,15 +43,6 @@ const storage = multer.diskStorage({
   },
   filename: (req, file, cb) => {
     const ext = path.extname(file.originalname);
-    const uploadType = req.params.type || 'general';
-
-    // 头像使用固定文件名，覆盖旧文件
-    if (uploadType === 'avatar') {
-      cb(null, `avatar${ext}`);
-      return;
-    }
-
-    // 其他类型使用随机文件名
     const name = `${Date.now()}-${Math.random().toString(36).substring(2, 8)}${ext}`;
     cb(null, name);
   }
@@ -81,58 +70,14 @@ function handleImageUpload(req: any, res: any, next: any) {
       return res.status(status).json({ error: message });
     }
     if (!req.file) return next();
-    compressUploadedImage(req.file)
+    const type = req.params.type;
+    compressUploadedImage(req.file, type === 'avatar' || type === 'background' ? type : 'general')
       .then(next)
       .catch((compressionError: Error) => {
         fs.rmSync(req.file.path, { force: true });
         res.status(400).json({ error: compressionError.message || '图片压缩失败' });
       });
   });
-}
-
-/** 获取语言配置文件路径 */
-function getLangConfigPath(lang?: string): string {
-  const language = lang || 'zh_cn';
-  const configDir = path.join(__dirname, '../data/langrage');
-  const configPath = path.join(configDir, `site_config_${language}.json`);
-
-  if (fs.existsSync(configPath)) {
-    return configPath;
-  }
-
-  // 回退到中文配置
-  const fallbackPath = path.join(configDir, 'site_config_zh_cn.json');
-  if (fs.existsSync(fallbackPath)) {
-    return fallbackPath;
-  }
-
-  // 如果都不存在，返回示例配置
-  const examplePath = path.join(configDir, 'site_config_zh_cn.example.json');
-  if (fs.existsSync(examplePath)) {
-    // 复制示例配置
-    const content = fs.readFileSync(examplePath, 'utf-8');
-    fs.writeFileSync(fallbackPath, content, 'utf-8');
-    return fallbackPath;
-  }
-
-  throw new Error('找不到配置文件');
-}
-
-/** 更新所有语言配置文件的指定字段 */
-function updateAllLangConfigs(field: string, value: any): void {
-  const configDir = path.join(__dirname, '../data/langrage');
-  const files = fs.readdirSync(configDir).filter(f => f.startsWith('site_config_') && f.endsWith('.json') && !f.includes('example'));
-
-  for (const file of files) {
-    const filePath = path.join(configDir, file);
-    try {
-      const config = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-      config[field] = value;
-      fs.writeFileSync(filePath, JSON.stringify(config, null, 2), 'utf-8');
-    } catch (e) {
-      console.warn(`Failed to update ${file}:`, e);
-    }
-  }
 }
 
 /**
@@ -158,9 +103,7 @@ function updateAllLangConfigs(field: string, value: any): void {
  */
 router.get('/config', (req, res) => {
   try {
-    const lang = req.query.lang as string;
-    const configPath = getLangConfigPath(lang);
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = getSiteConfig(req.query.lang);
     res.json(config);
   } catch (e) {
     res.status(500).json({ error: '配置读取失败' });
@@ -219,7 +162,7 @@ router.put('/config', (req, res) => {
       return res.status(400).json({ error: '社交媒体链接最多4个' });
     }
 
-    updateAllLangConfigs(field, value);
+    updateSiteConfigs({ [field]: value });
     res.json({ message: '配置更新成功', field, value });
   } catch (e) {
     res.status(500).json({ error: '配置更新失败' });
@@ -269,21 +212,7 @@ router.put('/config/batch', (req, res) => {
       return res.status(400).json({ error: '社交媒体链接最多4个' });
     }
 
-    // 更新所有语言配置
-    const configDir = path.join(__dirname, '../data/langrage');
-    const files = fs.readdirSync(configDir).filter(f => f.startsWith('site_config_') && f.endsWith('.json') && !f.includes('example'));
-
-    for (const file of files) {
-      const filePath = path.join(configDir, file);
-      try {
-        const config = JSON.parse(fs.readFileSync(filePath, 'utf-8'));
-        Object.assign(config, updates);
-        fs.writeFileSync(filePath, JSON.stringify(config, null, 2), 'utf-8');
-      } catch (e) {
-        console.warn(`Failed to update ${file}:`, e);
-      }
-    }
-
+    updateSiteConfigs(updates);
     res.json({ message: '配置批量更新成功', updates });
   } catch (e) {
     res.status(500).json({ error: '配置更新失败' });
@@ -382,9 +311,7 @@ router.post('/upload/:type', handleImageUpload, (req: any, res) => {
  */
 router.get('/friends', (req, res) => {
   try {
-    const lang = req.query.lang as string;
-    const configPath = getLangConfigPath(lang);
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = getSiteConfig(req.query.lang);
     res.json({ friendLinks: config.friendLinks || [] });
   } catch (e) {
     res.status(500).json({ error: '友链读取失败' });
@@ -443,7 +370,7 @@ router.put('/friends', (req, res) => {
       }
     }
 
-    updateAllLangConfigs('friendLinks', friendLinks);
+    updateSiteConfigs({ friendLinks });
     res.json({ message: '友链更新成功', friendLinks });
   } catch (e) {
     res.status(500).json({ error: '友链更新失败' });
@@ -473,9 +400,7 @@ router.put('/friends', (req, res) => {
  */
 router.get('/social', (req, res) => {
   try {
-    const lang = req.query.lang as string;
-    const configPath = getLangConfigPath(lang);
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = getSiteConfig(req.query.lang);
     res.json({ socialLinks: config.socialLinks || [] });
   } catch (e) {
     res.status(500).json({ error: '社交媒体读取失败' });
@@ -537,7 +462,7 @@ router.put('/social', (req, res) => {
       }
     }
 
-    updateAllLangConfigs('socialLinks', socialLinks);
+    updateSiteConfigs({ socialLinks });
     res.json({ message: '社交媒体更新成功', socialLinks });
   } catch (e) {
     res.status(500).json({ error: '社交媒体更新失败' });
@@ -603,23 +528,18 @@ router.get('/social/icons', (req, res) => {
 router.put('/server-config', (req, res) => {
   try {
     const updates = req.body;
-    const config = getConfig();
-
-    // 深度合并配置
-    function deepMerge(target: any, source: any) {
-      for (const key of Object.keys(source)) {
-        if (source[key] && typeof source[key] === 'object' && !Array.isArray(source[key])) {
-          if (!target[key]) target[key] = {};
-          deepMerge(target[key], source[key]);
-        } else {
-          target[key] = source[key];
-        }
-      }
+    const config = structuredClone(getConfig());
+    const allowed = ['hero', 'defaults', 'display', 'imageCompression', 'fallbackImages'];
+    if (!updates || Object.keys(updates).some(key => !allowed.includes(key))) {
+      return res.status(400).json({ error: '不支持的配置项' });
     }
-
-    deepMerge(config, updates);
-
-    fs.writeFileSync(configPath, JSON.stringify(config, null, 2), 'utf-8');
+    for (const [key, value] of Object.entries(updates)) {
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        return res.status(400).json({ error: '配置格式错误' });
+      }
+      config[key] = { ...config[key], ...value };
+    }
+    saveConfig(config);
     res.json({ message: '服务器配置更新成功', updates });
   } catch (e) {
     res.status(500).json({ error: '服务器配置更新失败' });

@@ -1,12 +1,13 @@
 <template>
-  <div class="app-layout">
+  <div class="app-layout" :style="{ '--site-cursor': cursorUrl }">
     <!-- 背景系统 -->
     <div class="bg-system">
       <Transition name="bg-fade">
       <img
-        v-if="backgrounds[activeBgIndex]"
+        v-if="ready && backgrounds[activeBgIndex]"
         :key="backgrounds[activeBgIndex]"
-        :src="backgrounds[activeBgIndex]"
+        :src="optimizedImage(backgrounds[activeBgIndex])"
+        @error="fallbackImage" decoding="async"
         class="bg-system__image active"
         fetchpriority="high"
         alt=""
@@ -20,20 +21,19 @@
 
     <!-- 主内容 -->
     <main class="main-content">
+      <LoadError v-if="configUnavailable" @retry="reload">配置加载失败，正在使用默认设置</LoadError>
       <router-view />
     </main>
 
     <!-- 页脚 -->
     <Footer :copyright="siteConfig.footer?.copyright" :icp="siteConfig.footer?.icp" />
-
-    <!-- 自定义光标 -->
-    <div ref="cursorRef" class="custom-cursor"></div>
   </div>
 </template>
 
 <script setup lang="ts">
+import LoadError from '../components/LoadError.vue'
+import { getSiteConfig, getServerConfig, configUnavailable, optimizedImage, fallbackImage } from '../composables/siteConfig'
 import { ref, onMounted, onUnmounted } from 'vue'
-import axios from 'axios'
 import Navbar from './Navbar.vue'
 import Footer from './Footer.vue'
 
@@ -99,7 +99,9 @@ const backgrounds = ref<string[]>([
 ])
 
 const activeBgIndex = ref(0)
-const cursorRef = ref<HTMLElement | null>(null)
+const cursorUrl = __CURSOR_URL__
+const ready = ref(false)
+const reload = () => window.location.reload()
 const backgroundMode = ref<'static' | 'timeOfDay' | 'rotation'>('timeOfDay')
 const backgroundRotationInterval = ref(300000)
 const backgroundCheckInterval = ref(60000)
@@ -152,35 +154,12 @@ function updateBackground() {
   }
 }
 
-// 根据实际输入设备显示自定义光标，兼容带触屏的电脑。
-function handlePointerMove(e: PointerEvent) {
-  const cursor = cursorRef.value
-  if (!cursor) return
-
-  const isMousePointer = e.pointerType === 'mouse'
-  cursor.parentElement?.classList.toggle('has-mouse-pointer', isMousePointer)
-
-  if (!isMousePointer) {
-    cursor.style.display = 'none'
-    return
-  }
-
-  cursor.style.left = `${e.clientX}px`
-  cursor.style.top = `${e.clientY}px`
-  cursor.style.display = 'block'
-}
-
-function handlePointerLeave() {
-  if (cursorRef.value) cursorRef.value.style.display = 'none'
-}
-
 // 加载配置
 async function loadConfig() {
   try {
-    const lang = localStorage.getItem('site_lang') || 'zh_cn'
     const [configRes, serverConfigRes] = await Promise.all([
-      axios.get(`/api/config?lang=${lang}`),
-      axios.get('/api/server-config').catch(() => ({ data: {} }))
+      getSiteConfig().catch(() => ({ data: siteConfig.value })),
+      getServerConfig().catch(() => ({ data: {} }))
     ])
 
     siteConfig.value = { ...siteConfig.value, ...configRes.data }
@@ -226,29 +205,33 @@ async function loadConfig() {
 }
 
 let bgInterval: ReturnType<typeof setInterval>
+let disposed = false
+let preload: HTMLLinkElement | undefined
 
-onMounted(() => {
-  loadConfig().then(() => {
-    updateBackground()
-
-    // 根据模式设置定时器
-    if (backgroundMode.value === 'rotation') {
-      bgInterval = setInterval(updateBackground, backgroundRotationInterval.value)
-    } else if (backgroundMode.value === 'timeOfDay') {
-      bgInterval = setInterval(updateBackground, backgroundCheckInterval.value)
-    }
-  })
-
-  // 按实际的鼠标事件启用自定义光标；设备触屏能力和主指针媒体查询
-  // 无法可靠判断电脑上是否正在使用鼠标。
-  document.addEventListener('pointermove', handlePointerMove)
-  document.addEventListener('pointerleave', handlePointerLeave)
+onMounted(async () => {
+  await loadConfig()
+  if (disposed) return
+  if (backgroundMode.value === 'timeOfDay') updateBackgroundByTime()
+  const current = backgrounds.value[activeBgIndex.value]
+  if (current) {
+    preload = document.createElement('link')
+    preload.rel = 'preload'
+    preload.as = 'image'
+    preload.href = optimizedImage(current)
+    document.head.appendChild(preload)
+  }
+  ready.value = true
+  if (backgroundMode.value === 'rotation') {
+    bgInterval = setInterval(updateBackground, backgroundRotationInterval.value)
+  } else if (backgroundMode.value === 'timeOfDay') {
+    bgInterval = setInterval(updateBackground, backgroundCheckInterval.value)
+  }
 })
 
 onUnmounted(() => {
+  disposed = true
   clearInterval(bgInterval)
-  document.removeEventListener('pointermove', handlePointerMove)
-  document.removeEventListener('pointerleave', handlePointerLeave)
+  preload?.remove()
 })
 </script>
 
@@ -257,6 +240,8 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   min-height: 100vh;
+  /* 图片不可用时由浏览器自动恢复系统光标。 */
+  cursor: var(--site-cursor) 0 0, auto;
 }
 
 .bg-fade-enter-active,
@@ -269,22 +254,12 @@ onUnmounted(() => {
   opacity: 0;
 }
 
-.custom-cursor {
-  position: fixed;
-  top: 0;
-  left: 0;
-  width: 32px;
-  height: 32px;
-  pointer-events: none;
-  z-index: 99999;
-  background-image: url('/images/cursor.png');
-  background-size: 32px 32px;
-  background-repeat: no-repeat;
-  display: none;
+.app-layout :is(a, button, [role="button"], label, select, .navbar__lang):not(:disabled) {
+  cursor: var(--site-cursor) 0 0, pointer;
 }
 
-.app-layout.has-mouse-pointer * {
-  cursor: none !important;
+.app-layout :is(textarea, input[type="text"], [contenteditable="true"]) {
+  cursor: text;
 }
 </style>
 

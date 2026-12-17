@@ -1,3 +1,6 @@
+import { legacyWebp } from './utils/image_compression';
+import { getConfig, getSiteConfig } from './services/config';
+import { publicJson } from './utils/cache';
 import express from 'express';
 import fs from 'fs';
 import path from 'path';
@@ -10,10 +13,14 @@ import { initSiteStats } from './services/site_stats';
 
 const app = express();
 app.set('trust proxy', 1);
+app.use('/api', (_req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
 app.use(express.json({ limit: '5mb' }));
 
-const configPath = path.join(__dirname, './data/config/core_server_config.json');
-const serverConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+const serverConfig = getConfig();
+const docsEnabled = process.env.NODE_ENV !== 'production' && process.env.ENABLE_SWAGGER === 'true';
 
 // Swagger
 const swaggerOptions: swaggerJsdoc.Options = {
@@ -21,7 +28,7 @@ const swaggerOptions: swaggerJsdoc.Options = {
     openapi: '3.0.0',
     info: {
       title: 'Misaka API Documentation',
-      version: '1.0.0',
+      version: JSON.parse(fs.readFileSync(path.join(__dirname, '../package.json'), 'utf8')).version,
       description: '个人网站后端 API 文档',
     },
     servers: [
@@ -42,8 +49,11 @@ const swaggerOptions: swaggerJsdoc.Options = {
   apis: [path.join(__dirname, './routes/*.ts'), path.join(__dirname, './index.ts')],
 };
 
-const specs = swaggerJsdoc(swaggerOptions);
-app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(specs));
+if (docsEnabled) {
+  app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(swaggerJsdoc(swaggerOptions)));
+} else {
+  app.use('/api-docs', (_req, res) => res.sendStatus(404));
+}
 
 /**
  * @openapi
@@ -57,25 +67,7 @@ app.use('/api-docs', swaggerUi.serve, swaggerUi.setup(specs));
  *         description: 成功获取配置
  */
 app.get('/api/config', (req, res) => {
-  try {
-    const lang = req.query.lang || 'zh_cn';
-    const siteConfigPath = path.join(__dirname, `./data/langrage/site_config_${lang}.json`);
-
-    if (fs.existsSync(siteConfigPath)) {
-      const siteConfig = JSON.parse(fs.readFileSync(siteConfigPath, 'utf-8'));
-      res.json(siteConfig);
-    } else {
-      // 回退到中文配置
-      const fallbackPath = path.join(__dirname, './data/langrage/site_config_zh_cn.json');
-      if (fs.existsSync(fallbackPath)) {
-        res.json(JSON.parse(fs.readFileSync(fallbackPath, 'utf-8')));
-      } else {
-        res.json({ siteTitle: 'Misaka Personal Web', welcomeMessage: 'Welcome!' });
-      }
-    }
-  } catch (e) {
-    res.status(500).json({ error: '配置读取失败' });
-  }
+  publicJson(req, res, getSiteConfig(req.query.lang));
 });
 
 /**
@@ -91,7 +83,7 @@ app.get('/api/config', (req, res) => {
  */
 app.get('/api/server-config', (req, res) => {
   try {
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = getConfig();
     // 只返回前端需要的非敏感配置
     const publicConfig: Record<string, any> = {};
 
@@ -101,7 +93,7 @@ app.get('/api/server-config', (req, res) => {
     if (config.defaults) publicConfig.defaults = config.defaults;
     if (config.fallbackImages) publicConfig.fallbackImages = config.fallbackImages;
 
-    res.json(publicConfig);
+    publicJson(req, res, publicConfig);
   } catch (e) {
     res.status(500).json({ error: '服务器配置读取失败' });
   }
@@ -119,32 +111,47 @@ app.get('/api/server-config', (req, res) => {
  *         description: 成功获取友链列表
  */
 app.get('/api/friendlinks', (req, res) => {
-  try {
-    const lang = req.query.lang || 'zh_cn';
-    const siteConfigPath = path.join(__dirname, `./data/langrage/site_config_${lang}.json`);
-    const fallbackPath = path.join(__dirname, './data/langrage/site_config_zh_cn.json');
-    const configPath = fs.existsSync(siteConfigPath) ? siteConfigPath : fallbackPath;
-
-    if (fs.existsSync(configPath)) {
-      const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
-      res.json({ friendLinks: config.friendLinks || [] });
-    } else {
-      res.json({ friendLinks: [] });
-    }
-  } catch (e) {
-    res.status(500).json({ error: '友链读取失败' });
-  }
+  publicJson(req, res, { friendLinks: getSiteConfig(req.query.lang).friendLinks || [] });
 });
 
-// 静态文件：文章图片（映射到 posts 根目录，支持月份子目录）
-// 安全过滤：禁止访问 post_index.json 和 tags/ 目录
-const imageStaticOptions = { maxAge: '5m' };
-app.use('/images/posts', (req, res, next) => {
-  if (req.path === '/post_index.json' || req.path.startsWith('/tags/')) {
-    return res.status(403).end();
+function setHtmlCache(res: express.Response) {
+  res.set('Cache-Control', 'public, max-age=0, s-maxage=60');
+  res.set('Cloudflare-CDN-Cache-Control', 'public, max-age=60, stale-while-revalidate=600');
+}
+const imageStaticOptions = {
+  index: false as const,
+  redirect: false,
+  setHeaders(res: express.Response, file: string) {
+    const versioned = /^\d{12,}-/.test(path.basename(file));
+    res.set('Cache-Control', versioned ? 'public, max-age=2592000' : 'public, max-age=86400, stale-while-revalidate=604800');
+    res.set('X-Content-Type-Options', 'nosniff');
+    if (/\.svg$/i.test(file)) res.set('Content-Security-Policy', "sandbox; default-src 'none'; style-src 'unsafe-inline'");
+  },
+};
+app.use('/images', (req, res, next) => {
+  try {
+    if (!/\.(?:jpe?g|png|gif|webp|svg|avif|tiff?|bmp|ico)$/i.test(decodeURIComponent(req.path))) {
+      return res.sendStatus(404);
+    }
+    next();
+  } catch {
+    res.sendStatus(400);
   }
-  next();
-}, express.static(path.join(__dirname, './data/posts'), imageStaticOptions));
+});
+app.use('/images/posts', express.static(path.join(__dirname, './data/posts'), imageStaticOptions));
+
+app.get('/images/:kind/:name.webp', async (req, res, next) => {
+  const { kind, name } = req.params;
+  if (!['avatars', 'backgrounds'].includes(kind) || !/^[\w-]+\.(?:jpe?g|png)$/i.test(name)) return next();
+  try {
+    const source = path.join(__dirname, 'data/images', kind, name);
+    const buffer = await legacyWebp(source, kind === 'avatars' ? 'avatar' : 'background');
+    imageStaticOptions.setHeaders(res, source);
+    res.type('webp').send(buffer);
+  } catch {
+    res.sendStatus(404);
+  }
+});
 
 // 静态文件：所有可修改图片统一存放在 data/images/
 app.use('/images/backgrounds', express.static(path.join(__dirname, './data/images/backgrounds'), imageStaticOptions));
@@ -158,6 +165,14 @@ app.use('/images', express.static(path.join(__dirname, '../dist/images'), imageS
 
 // API 路由
 app.use('/api', apiRouter);
+const apiError: express.ErrorRequestHandler = (error, _req, res, next) => {
+  if (res.headersSent) return next(error);
+  const status = error.code === 'LIMIT_FILE_SIZE' ? 413 :
+    error.name === 'MulterError' ? 400 : error.status || 500;
+  res.status(status).json({ error: status === 413 ? '上传数据过大' : status === 400 ? '请求格式错误' : '请求处理失败' });
+};
+app.use('/api', apiError);
+app.use(['/api', '/images'], (_req, res) => res.sendStatus(404));
 
 // 前端静态文件（生产模式）
 const distPath = path.join(__dirname, '../dist');
@@ -168,24 +183,27 @@ if (fs.existsSync(distPath)) {
       if (filePath.startsWith(assetsPath)) {
         res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
       } else if (path.basename(filePath) === 'index.html') {
-        res.setHeader('Cache-Control', 'no-cache');
+        setHtmlCache(res);
       } else if (/\.(?:ico|svg|png|jpe?g|gif|webp|avif|woff2?)$/i.test(filePath)) {
         res.setHeader('Cache-Control', 'public, max-age=300, must-revalidate');
       }
     },
   }));
+  app.use('/assets', (_req, res) => res.sendStatus(404));
   // SPA 回退：非 API、非图片、非文档的路由都返回 index.html
   app.get('/{*path}', (req, res) => {
-    res.setHeader('Cache-Control', 'no-cache');
+    setHtmlCache(res);
     res.sendFile(path.join(distPath, 'index.html'));
   });
   console.log(`Frontend served from: ${distPath}`);
 }
 
 const port = serverConfig.server.port;
-app.listen(port, () => {
-  console.log(`Server running on http://localhost:${port}`);
-  console.log(`Swagger Docs: http://localhost:${port}/api-docs`);
+export const server = app.listen(port, serverConfig.server.host, () => {
+  const address = server.address();
+  const boundPort = typeof address === 'object' && address ? address.port : port;
+  console.log(`Server running on http://localhost:${boundPort}`);
+  if (docsEnabled) console.log(`Swagger Docs: http://localhost:${port}/api-docs`);
 
   // 启动时构建文章索引并同步标签
   try {

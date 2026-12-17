@@ -78,9 +78,9 @@
 </template>
 
 <script setup lang="ts">
+import { getServerConfig } from '../composables/siteConfig'
 import { ref, computed, onMounted, onUnmounted } from 'vue'
 import { useRoute } from 'vue-router'
-import axios from 'axios'
 import ThemeToggle from '../components/ThemeToggle.vue'
 
 interface NavLink {
@@ -159,7 +159,7 @@ function handleScroll() {
 // 加载服务器配置
 async function loadServerConfig() {
   try {
-    const { data } = await axios.get('/api/server-config')
+    const { data } = await getServerConfig()
     if (data.defaults?.availableLanguages) {
       langOptions.value = data.defaults.availableLanguages
     }

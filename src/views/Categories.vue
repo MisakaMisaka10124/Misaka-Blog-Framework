@@ -17,6 +17,7 @@
     </div>
 
     <div v-else-if="loading" class="categories__status">加载中...</div>
+    <LoadError v-else-if="loadError" @retry="loadData"/>
     <div v-else class="categories__status">暂无标签</div>
 
     <!-- 最新文章 -->
@@ -38,6 +39,8 @@
 </template>
 
 <script setup lang="ts">
+import LoadError from '../components/LoadError.vue'
+import { getServerConfig } from '../composables/siteConfig'
 import { ref, computed, onMounted } from 'vue'
 import axios from 'axios'
 import PostCard from '../components/PostCard.vue'
@@ -47,6 +50,7 @@ interface TagInfo { tag: string; count: number }
 
 const tags = ref<TagInfo[]>([])
 const posts = ref<PostMeta[]>([])
+const loadError = ref(false)
 const loading = ref(true)
 const currentPage = ref(1)
 const pageSize = ref(5)
@@ -67,11 +71,13 @@ const pageNumbers = computed(() => {
 })
 
 async function loadData() {
+  loading.value = true
+  loadError.value = false
   try {
     const [tagsRes, indexRes, serverConfigRes] = await Promise.all([
       axios.get('/api/tags'),
       axios.get('/api/posts/index'),
-      axios.get('/api/server-config').catch(() => ({ data: {} }))
+      getServerConfig().catch(() => ({ data: {} }))
     ])
     tags.value = tagsRes.data.tags || []
     posts.value = indexRes.data.posts || []
@@ -81,7 +87,7 @@ async function loadData() {
       pageSize.value = serverConfigRes.data.display.categoriesPostsPerPage
     }
   } catch (e) {
-    console.warn('Failed to load categories:', e)
+    loadError.value = true
   } finally {
     loading.value = false
   }

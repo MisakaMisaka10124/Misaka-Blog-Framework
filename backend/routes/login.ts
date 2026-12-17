@@ -1,11 +1,11 @@
+import { getConfig } from '../services/config';
+import { createDataLimiter } from '../utils/rate_limit';
 import { Router } from 'express';
 import jwt from 'jsonwebtoken';
-import fs from 'fs';
-import path from 'path';
 import { generateCaptcha, verifyCaptcha } from '../utils/verify';
 
 const router = Router();
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
+router.use(createDataLimiter());
 
 /**
  * @openapi
@@ -55,14 +55,18 @@ router.get('/captcha', (req, res) => {
  *         description: 验证码错误
  */
 router.post('/', (req, res) => {
-    const { username, password, captchaId, captchaText } = req.body;
+    const { username, password, captchaId, captchaText } = req.body ?? {};
     
     if (!verifyCaptcha(captchaId, captchaText)) {
         return res.status(400).json({ error: '验证码错误或已过期' });
     }
 
-    const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+    const config = getConfig();
     
+    if (!config.jwt.secret || config.jwt.secret === 'YOUR_JWT_SECRET_HERE' ||
+        !config.admin.password || config.admin.password === 'YOUR_PASSWORD_HERE') {
+        return res.status(503).json({ error: '请先配置管理密码和 JWT 密钥' });
+    }
     if (username === config.admin.username && password === config.admin.password) {
         const token = jwt.sign(
             { user: username }, 

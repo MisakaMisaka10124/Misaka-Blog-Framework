@@ -11,14 +11,9 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted } from 'vue'
 import { useTheme } from '../composables/useTheme'
 
-const { isDark, toggle, initTheme } = useTheme()
-
-onMounted(() => {
-  initTheme()
-})
+const { isDark, toggle } = useTheme()
 </script>
 
 <style scoped>

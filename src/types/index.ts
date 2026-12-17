@@ -3,6 +3,7 @@ export interface PostMeta {
   slug: string
   title: string
   summary: string
+  thumbnail?: string
   cover: string
   tags: string[]
   date: string

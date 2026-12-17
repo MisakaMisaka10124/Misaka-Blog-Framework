@@ -55,7 +55,7 @@ backend/
 
 1. 读取 `core_server_config.json` 获取端口和路径配置
 2. 初始化 Express 应用，设置 trust proxy，加载中间件
-3. 配置 Swagger API 文档 (`/api-docs`)
+3. 仅在非生产环境且设置 `ENABLE_SWAGGER=true` 时启用 `/api-docs`
 4. 挂载静态文件服务（`/images/backgrounds`、`/images/avatars`、`/images/friends`、`/images/social`、`/images/posts`、`/images/uploads`）
 5. 挂载 API 路由 (`/api`)
 6. 检测 `dist/` 目录，存在则挂载前端静态文件 + SPA 回退
@@ -86,6 +86,7 @@ interface PostMeta {
   title: string;       // 标题（frontmatter > H1 > slug）
   summary: string;     // 简介（frontmatter > 正文前 200 字）
   cover: string;       // 封面图 URL
+  thumbnail?: string;  // 新上传的封面缩略图
   tags: string[];      // 标签数组
   date: string;        // 日期
   wordCount: number;   // 字数
@@ -146,12 +147,12 @@ export function verifyToken(req, res, next) {
 ### 7. 图片管理
 
 **核心函数**:
-- `compressUploadedImage(file)`: 使用 Sharp 将常规栅格图片压缩为 JPEG，目标小于 1 MB；必要时缩小尺寸
+- `compressUploadedImage(file)`: 使用 Sharp 生成 WebP。头像最大宽度 256px、30KB，背景最大宽度 1600px、150KB，新封面附带最大宽度 800px 的列表缩略图
 - `moveImageToSlugDir(tempPath, slug, filename)`: 移动图片到 slug 目录
 - `removeImageDir(slug)`: 删除 slug 对应的图片目录
 - `writeFrontmatterField(slug, field, value)`: 写入 frontmatter 字段
 
-图片上传接口允许单张原图最大 50 MB。前端压缩用于减少上传流量，服务端压缩作为兜底；超过限制时接口返回 413。小于 1 MB 的 GIF 保留原文件，较大的 GIF 转为 JPEG（不保留动画），SVG 不经过栅格压缩。
+单张上传上限为 50 MB，超限返回 413。普通图片压缩至 1 MB 以内。一般用途的小型 GIF 和 SVG 可保留原格式，头像和背景统一输出静态 WebP。旧版 JPEG、PNG 头像和背景可在原路径后追加 `.webp` 按需请求衍生图。
 
 ## API 路由
 
@@ -169,7 +170,7 @@ export function verifyToken(req, res, next) {
 上传文章内图片到指定 slug 目录。
 
 - 参数: `image`（文件）、`slug`（文章 slug）
-- 文件名空格自动替换为连字符（避免 markdown 解析截断 URL）
+- 服务器生成带时间戳和 UUID 的新文件名
 - 返回: `{ url, filename }`
 
 ### PUT /api/posts/:slug
@@ -233,7 +234,7 @@ export function verifyToken(req, res, next) {
 
 ### POST /api/md/render
 
-将 Markdown 渲染为 HTML（使用 highlight.js 常用语言集合进行代码高亮）。
+仅供带 JWT 的编辑器预览使用，受数据接口限流。文章详情和预览均只解析数据型 frontmatter，在高亮后过滤 HTML。
 
 ### GET /api/visitor/record
 

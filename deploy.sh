@@ -40,7 +40,7 @@ log_warn() {
 }
 
 log_error() {
-    echo -e "${RED}[ERROR]${NC} $1"
+    echo -e "${RED}[ERROR]${NC} $1" >&2
     exit 1
 }
 
@@ -106,14 +106,14 @@ check_dependencies() {
         echo ""
         log_error "未找到 Node.js
 
-请先安装 Node.js >= 18:
+请先安装 Node.js >= 22.12:
 
   Ubuntu/Debian:
-    curl -fsSL https://deb.nodesource.com/setup_20.x | sudo -E bash -
+    curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -
     sudo apt install -y nodejs
 
   CentOS/RHEL:
-    curl -fsSL https://rpm.nodesource.com/setup_20.x | sudo bash -
+    curl -fsSL https://rpm.nodesource.com/setup_24.x | sudo bash -
     sudo yum install -y nodejs
 
   Arch Linux:
@@ -126,8 +126,8 @@ check_dependencies() {
 
     local node_version=$(node -v | sed 's/v//')
     local node_major=$(echo "$node_version" | cut -d. -f1)
-    if [ "$node_major" -lt 18 ]; then
-        log_error "Node.js 版本过低: v$node_version，需要 >= 18"
+    if [ "$node_major" -lt 22 ] || { [ "$node_major" -eq 22 ] && [ "$(echo "$node_version" | cut -d. -f2)" -lt 12 ]; }; then
+        log_error "Node.js 版本过低: v$node_version，需要 >= 22.12"
     fi
     log_success "Node.js v$node_version"
 
@@ -181,17 +181,6 @@ check_dependencies() {
             log_success "pm2 $(pm2 -v)"
         fi
 
-        # 检查 tsx（自动安装）
-        if ! command -v tsx &> /dev/null; then
-            log_warn "未找到 tsx，正在自动安装..."
-            npm install -g tsx
-            if [ $? -ne 0 ]; then
-                log_error "tsx 安装失败，请手动运行: npm install -g tsx"
-            fi
-            log_success "tsx 已安装"
-        else
-            log_success "tsx 已安装"
-        fi
     elif [ "$mode" = "docker" ]; then
         # 检查 docker
         if ! command -v docker &> /dev/null; then
@@ -262,7 +251,7 @@ detect_current_mode() {
     fi
 
     # 检查是否有 nginx 配置文件（兼容 Linux 和 macOS）
-    local nginx_conf_dirs=("/etc/nginx/sites-available" "/usr/local/etc/nginx/servers")
+    local nginx_conf_dirs=("/etc/nginx/sites-available" "/usr/local/etc/nginx/servers" "/opt/homebrew/etc/nginx/servers")
     local nginx_conf_names=("misaka-blog" "misaka-blog.conf")
     for dir in "${nginx_conf_dirs[@]}"; do
         for name in "${nginx_conf_names[@]}"; do
@@ -355,7 +344,7 @@ get_base_url() {
 
 get_latest_version() {
     local source=$1
-    log_info "获取最新版本信息（${source}）..."
+    log_info "获取最新版本信息（${source}）..." >&2
 
     local api_url=""
     if [ "$source" = "github" ]; then
@@ -364,17 +353,12 @@ get_latest_version() {
         api_url="https://gitee.com/api/v5/repos/${REPO_OWNER}/${REPO_NAME}/releases/latest"
     fi
 
-    local response=$(curl -s --connect-timeout 30 "$api_url")
-
-    if echo "$response" | grep -q '"message": "Not Found"'; then
-        log_error "未找到 Release，请先在 ${source} 上发布版本"
-    fi
-
-    local version=$(echo "$response" | grep '"tag_name"' | sed -E 's/.*"([^"]+)".*/\1/')
-
-    if [ -z "$version" ]; then
-        log_error "无法解析版本号，请检查网络连接或切换下载源（--source github/gitee）"
-    fi
+    local version
+    version=$(curl -fsSL --connect-timeout 30 "$api_url" | node -e '
+        const tag = JSON.parse(require("node:fs").readFileSync(0, "utf8")).tag_name
+        if (!/^v[0-9][0-9A-Za-z.+_-]*$/.test(tag)) process.exit(1)
+        console.log(tag)
+    ') || log_error "无法获取有效版本号，请检查网络或切换下载源"
 
     echo "$version"
 }
@@ -409,7 +393,7 @@ download_with_retry() {
     local retry=0
 
     while [ $retry -lt $max_retries ]; do
-        if curl -L --connect-timeout 30 --retry 2 --retry-delay 5 -o "$output" "$url"; then
+        if curl -fL --connect-timeout 30 --retry 2 --retry-delay 5 -o "$output" "$url"; then
             return 0
         fi
         retry=$((retry + 1))
@@ -487,9 +471,9 @@ fresh_install() {
     # 安装依赖
     log_info "安装 npm 依赖..."
     cd "$install_path"
-    npm install --production
+    npm ci --omit=dev
     if [ $? -ne 0 ]; then
-        log_error "npm install 失败"
+        log_error "npm ci 失败"
     fi
     log_success "依赖安装完成"
 
@@ -625,7 +609,7 @@ update_version() {
 
     # 更新根目录文件
     log_info "更新配置文件..."
-    for file in package.json tsconfig.json README.md; do
+    for file in package.json package-lock.json tsconfig.json README.md nginx.conf Dockerfile .dockerignore; do
         if [ -f "$temp_extract_dir/$file" ]; then
             cp "$temp_extract_dir/$file" "${install_path}/"
         fi
@@ -696,9 +680,9 @@ update_version() {
     # 更新依赖
     log_info "更新 npm 依赖..."
     cd "$install_path"
-    npm install --production
+    npm ci --omit=dev
     if [ $? -ne 0 ]; then
-        log_error "npm install 失败"
+        log_error "npm ci 失败"
     fi
     log_success "依赖更新完成"
 
@@ -872,7 +856,7 @@ setup_nginx() {
     # 询问是否配置 HTTPS
     local use_https=false
     echo ""
-    read -p "是否配置 HTTPS（需要域名已解析）？(y/N) " -n 1 -r
+    read -p "是否显示 Certbot 启用 HTTPS 的命令（需要域名已解析）？(y/N) " -n 1 -r
     echo
     if [[ $REPLY =~ ^[Yy]$ ]]; then
         use_https=true
@@ -884,158 +868,35 @@ setup_nginx() {
     local is_macos=false
     if [ "$(uname)" = "Darwin" ]; then
         is_macos=true
-        nginx_config="/usr/local/etc/nginx/servers/misaka-blog.conf"
-        mkdir -p "/usr/local/etc/nginx/servers"
+        nginx_config="$(brew --prefix)/etc/nginx/servers/misaka-blog.conf"
+        mkdir -p "$(dirname "$nginx_config")"
     else
         nginx_config="/etc/nginx/sites-available/misaka-blog"
         nginx_enabled_dir="/etc/nginx/sites-enabled"
     fi
 
-    if [ "$use_https" = true ]; then
-        # HTTPS 配置
-        sudo tee "$nginx_config" > /dev/null << EOF
-server {
-    listen 80;
-    server_name ${domain};
-    return 301 https://\$server_name\$request_uri;
-}
-
-server {
-    listen 443 ssl http2;
-    server_name ${domain};
-
-    # SSL 证书（需要先用 certbot 申请）
-    # ssl_certificate /etc/letsencrypt/live/${domain}/fullchain.pem;
-    # ssl_certificate_key /etc/letsencrypt/live/${domain}/privkey.pem;
-
-    # 前端静态文件
-    root ${install_path}/dist;
-    index index.html;
-
-    # Gzip 压缩
-    gzip on;
-    gzip_types text/css application/javascript application/json image/svg+xml;
-    gzip_min_length 1024;
-
-    # 前端路由（SPA 回退）
-    location / {
-        try_files \$uri \$uri/ /index.html;
-    }
-
-    # Vite 输出的文件名包含内容哈希，可长期缓存
-    location ^~ /assets/ {
-        try_files \$uri =404;
-        add_header Cache-Control "public, max-age=31536000, immutable";
-    }
-
-    location = /index.html {
-        add_header Cache-Control "no-cache";
-    }
-
-    # API 反向代理
-    location /api/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-
-    # 图片资源代理
-    location ^~ /images/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host \$host;
-        add_header Cache-Control "public, max-age=300, must-revalidate";
-    }
-
-    # Swagger 文档代理
-    location /api-docs/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host \$host;
-    }
-
-    # 非哈希静态文件（如 favicon）短期缓存，避免内容更新后长期过期
-    location ~* \.(ico|png|jpg|jpeg|gif|svg|webp|avif|woff|woff2)$ {
-        add_header Cache-Control "public, max-age=300, must-revalidate";
-    }
-}
-EOF
-        log_success "Nginx HTTPS 配置已创建"
-        echo ""
-        log_warn "注意：需要使用 certbot 申请 SSL 证书"
-        echo "  sudo certbot --nginx -d ${domain}"
-        echo ""
-    else
-        # HTTP 配置
-        sudo tee "$nginx_config" > /dev/null << EOF
-server {
-    listen 80;
-    server_name ${domain};
-
-    # 前端静态文件
-    root ${install_path}/dist;
-    index index.html;
-
-    # Gzip 压缩
-    gzip on;
-    gzip_types text/css application/javascript application/json image/svg+xml;
-    gzip_min_length 1024;
-
-    # 前端路由（SPA 回退）
-    location / {
-        try_files \$uri \$uri/ /index.html;
-    }
-
-    # Vite 输出的文件名包含内容哈希，可长期缓存
-    location ^~ /assets/ {
-        try_files \$uri =404;
-        add_header Cache-Control "public, max-age=31536000, immutable";
-    }
-
-    location = /index.html {
-        add_header Cache-Control "no-cache";
-    }
-
-    # API 反向代理
-    location /api/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host \$host;
-        proxy_set_header X-Real-IP \$remote_addr;
-        proxy_set_header X-Forwarded-For \$proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto \$scheme;
-    }
-
-    # 图片资源代理
-    location ^~ /images/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host \$host;
-        add_header Cache-Control "public, max-age=300, must-revalidate";
-    }
-
-    # Swagger 文档代理
-    location /api-docs/ {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_set_header Host \$host;
-    }
-
-    # 非哈希静态文件（如 favicon）短期缓存，避免内容更新后长期过期
-    location ~* \.(ico|png|jpg|jpeg|gif|svg|webp|avif|woff|woff2)$ {
-        add_header Cache-Control "public, max-age=300, must-revalidate";
-    }
-}
-EOF
-        log_success "Nginx HTTP 配置已创建"
+    # 使用发行包中的同一份模板。证书就绪后用 Certbot 为可用的 HTTP 站点启用 HTTPS。
+    if [ ! -f "$install_path/nginx.conf" ]; then
+        log_warn "此版本未提供 nginx.conf，请手工配置 Nginx"
+        return
     fi
+    local rendered
+    rendered=$(node - "$install_path" "$domain" <<'NODE'
+const fs = require('node:fs')
+const [root, domain] = process.argv.slice(2)
+if (!/^[\w.-]+$/.test(domain) || !/^\/[\w./ -]+$/.test(root)) throw new Error('域名或安装路径格式无效')
+const template = fs.readFileSync(root + '/nginx.conf', 'utf8')
+console.log(template.replace('server_name example.com;', 'server_name ' + domain + ';')
+  .replace('root /var/www/Misaka-Blog-Framework/dist;', 'root "' + root + '/dist";'))
+NODE
+    ) || log_error "生成 Nginx 配置失败"
+    printf '%s\n' "$rendered" | sudo tee "$nginx_config" > /dev/null
 
     # 启用站点（仅 Linux 需要 symlink）
     if [ "$is_macos" = false ]; then
         if [ ! -f "${nginx_enabled_dir}/misaka-blog" ]; then
             sudo mkdir -p "$nginx_enabled_dir"
             sudo ln -s "$nginx_config" "$nginx_enabled_dir/"
-        fi
-        # 删除默认站点（如果存在）
-        if [ -f "${nginx_enabled_dir}/default" ]; then
-            sudo rm "${nginx_enabled_dir}/default"
         fi
     fi
 
@@ -1170,7 +1031,7 @@ EOF
         log_success "pm2 服务已启动"
     elif [ "$mode" = "docker" ]; then
         cd "$install_path"
-        docker compose up -d
+        docker compose up -d --build
         log_success "Docker 服务已启动"
     fi
 }

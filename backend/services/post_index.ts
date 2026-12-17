@@ -1,10 +1,8 @@
+import { getConfig } from './config';
 import fs from 'fs';
 import path from 'path';
-import matter from 'gray-matter';
+import { parsePost } from '../utils/frontmatter';
 import type { PostMeta, PostIndex } from '../types';
-
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
-const getConfig = () => JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
 const INDEX_PATH = () => path.join(__dirname, '../data/posts/post_index.json');
 const POSTS_DIR = () => path.join(__dirname, '../', getConfig().paths.posts_dir);
@@ -48,7 +46,7 @@ function extractMeta(filename: string, content: string, filePath?: string): Post
   let body = content;
 
   try {
-    const parsed = matter(content);
+    const parsed = parsePost(content);
     frontmatter = parsed.data;
     body = parsed.content;
   } catch (err: any) {
@@ -95,7 +93,7 @@ function extractMeta(filename: string, content: string, filePath?: string): Post
   const tags: string[] = Array.isArray(rawTags) ? rawTags.map(t => String(t)) : [];
 
   // 日期
-  const date = frontmatter.date
+  const date = frontmatter.date && Number.isFinite(Date.parse(frontmatter.date))
     ? new Date(frontmatter.date).toISOString().split('T')[0]
     : fs.statSync(filePath || path.join(POSTS_DIR(), filename)).mtime.toISOString().split('T')[0];
 
@@ -104,7 +102,10 @@ function extractMeta(filename: string, content: string, filePath?: string): Post
   const wordCount = plainBody.length; // 中文按字符计数
   const readTime = `${Math.max(1, Math.ceil(wordCount / 500))} min`;
 
-  return { slug, title, summary, cover, tags, date, wordCount, readTime };
+  const localCover = /^\/images\/posts\/(\d{4}-\d{2})\/images\/([\w-]+)\/([\w-]+\.\w+)$/.exec(cover);
+  const thumbnail = localCover && fs.existsSync(path.join(POSTS_DIR(), localCover[1], 'images', localCover[2], localCover[3] + '.thumb.webp'))
+    ? cover + '.thumb.webp' : undefined;
+  return { slug, title, summary, cover, thumbnail, tags, date, wordCount, readTime };
 }
 
 /** 扫描所有月份子目录中的 .md 文件并提取元数据 */

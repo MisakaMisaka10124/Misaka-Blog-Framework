@@ -1,20 +1,21 @@
 import { ref } from 'vue'
-import hljsDark from 'highlight.js/styles/github-dark.css?url'
-import hljsLight from 'highlight.js/styles/github.css?url'
 
 const isDark = ref(true)
 
 // highlight.js 主题样式元素
 let hljsStyleEl: HTMLLinkElement | null = null
 
-function loadHljsTheme(dark: boolean) {
+export async function loadHljsTheme(): Promise<void> {
+  const dark = isDark.value
+  const theme = dark ? await import('highlight.js/styles/github-dark.css?url') : await import('highlight.js/styles/github.css?url')
+  if (dark !== isDark.value) return loadHljsTheme()
   if (!hljsStyleEl) {
     hljsStyleEl = document.createElement('link')
     hljsStyleEl.rel = 'stylesheet'
     hljsStyleEl.id = 'hljs-theme'
     document.head.appendChild(hljsStyleEl)
   }
-  hljsStyleEl.href = dark ? hljsDark : hljsLight
+  hljsStyleEl.href = theme.default
 }
 
 export function useTheme() {
@@ -22,7 +23,7 @@ export function useTheme() {
     isDark.value = !isDark.value
     document.documentElement.setAttribute('data-theme', isDark.value ? 'dark' : 'light')
     localStorage.setItem('theme', isDark.value ? 'dark' : 'light')
-    loadHljsTheme(isDark.value)
+    if (hljsStyleEl) loadHljsTheme()
   }
 
   function initTheme() {
@@ -33,7 +34,7 @@ export function useTheme() {
       isDark.value = window.matchMedia('(prefers-color-scheme: dark)').matches
     }
     document.documentElement.setAttribute('data-theme', isDark.value ? 'dark' : 'light')
-    loadHljsTheme(isDark.value)
+    if (hljsStyleEl) loadHljsTheme()
   }
 
   return {

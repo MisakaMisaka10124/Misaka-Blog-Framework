@@ -1,8 +1,5 @@
+import { getConfig } from '../services/config';
 import rateLimit from 'express-rate-limit';
-import fs from 'fs';
-import path from 'path';
-
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
 
 /**
  * 创建通用数据接口限流中间件
@@ -10,7 +7,7 @@ const configPath = path.join(__dirname, '../data/config/core_server_config.json'
  * 配置项来自 core_server_config.json 的 rate_limit.data_api
  */
 export function createDataLimiter() {
-  const config = JSON.parse(fs.readFileSync(configPath, 'utf-8'));
+  const config = getConfig();
   const { window_ms, max_requests, message } = config.rate_limit.data_api;
 
   return rateLimit({

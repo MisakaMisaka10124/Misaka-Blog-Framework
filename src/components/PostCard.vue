@@ -1,7 +1,7 @@
 <template>
   <router-link :to="`/post/${post.slug}`" class="post-card backdrop-blur">
     <div v-if="post.cover" class="post-card__cover">
-      <img :src="post.cover" :alt="post.title" loading="lazy" decoding="async" />
+      <img :src="post.thumbnail || post.cover" width="800" height="450" :alt="post.title" loading="lazy" decoding="async" />
     </div>
     <div class="post-card__body">
       <h3 class="post-card__title">{{ post.title }}</h3>
@@ -19,8 +19,8 @@
 </template>
 
 <script setup lang="ts">
+import { getServerConfig } from '../composables/siteConfig'
 import { ref, onMounted } from 'vue'
-import axios from 'axios'
 import type { PostMeta } from '../types'
 import TagBadge from './TagBadge.vue'
 
@@ -33,7 +33,7 @@ const wordCountUnit = ref('字')
 // 加载服务器配置
 async function loadServerConfig() {
   try {
-    const { data } = await axios.get('/api/server-config')
+    const { data } = await getServerConfig()
     if (data.display?.wordCountUnit) {
       wordCountUnit.value = data.display.wordCountUnit
     }

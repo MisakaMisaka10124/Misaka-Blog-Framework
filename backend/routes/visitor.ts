@@ -30,10 +30,11 @@ router.get('/record', dataLimiter, async (req, res) => {
   try {
     const ip = getClientIp(req);
     const counts = recordVisit(ip);
-    const countryCode = await getCountryCode(ip);
 
     // 同步更新 site_stats.json
     if (counts.changed) updateVisitorStats(counts.todayCount, counts.totalCount);
+
+    const countryCode = await getCountryCode(ip);
 
     // 统计今日更新的文章数
     const today = new Date().toISOString().split('T')[0];

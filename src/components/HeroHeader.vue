@@ -23,8 +23,8 @@
 </template>
 
 <script setup lang="ts">
+import { getServerConfig } from '../composables/siteConfig'
 import { computed, ref, onMounted } from 'vue'
-import axios from 'axios'
 
 const props = defineProps<{
   title: string
@@ -50,7 +50,7 @@ const bgStyle = computed(() => {
 // 加载服务器配置
 async function loadServerConfig() {
   try {
-    const { data } = await axios.get('/api/server-config')
+    const { data } = await getServerConfig()
     if (data.hero?.minHeight) {
       minHeight.value = data.hero.minHeight
     }

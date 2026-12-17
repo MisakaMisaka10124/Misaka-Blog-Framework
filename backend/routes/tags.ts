@@ -1,3 +1,4 @@
+import { publicJson } from '../utils/cache';
 import { Router } from 'express';
 import { getAllTags, getPostsByTag } from '../services/tag';
 import { readIndex } from '../services/post_index';
@@ -20,7 +21,7 @@ const dataLimiter = createDataLimiter();
 router.get('/', dataLimiter, (req, res) => {
   try {
     const tags = getAllTags();
-    res.json({ tags });
+    publicJson(req, res, { tags });
   } catch (e) {
     res.status(500).json({ error: '标签读取失败' });
   }

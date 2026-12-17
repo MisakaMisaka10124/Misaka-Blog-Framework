@@ -1,9 +1,5 @@
+import { getConfig } from '../services/config';
 import svgCaptcha from 'svg-captcha';
-import fs from 'fs';
-import path from 'path';
-
-const configPath = path.join(__dirname, '../data/config/core_server_config.json');
-const getConfig = () => JSON.parse(fs.readFileSync(configPath, 'utf-8'));
 
 const captchaStore = new Map<string, {text: string, expires: number}>();
 
@@ -15,7 +11,8 @@ export const generateCaptcha = () => {
         color: config.captcha.color,
         background: config.captcha.background
     });
-    const id = Math.random().toString(36).substring(2, 15);
+    const id = crypto.randomUUID();
+    if (captchaStore.size >= 5000) captchaStore.delete(captchaStore.keys().next().value!);
     const expires = Date.now() + config.captcha.expires_in_ms;
 
     captchaStore.set(id, { text: captcha.text.toLowerCase(), expires });
@@ -31,5 +28,5 @@ export const verifyCaptcha = (id: string, text: string): boolean => {
     
     if (Date.now() > record.expires) return false;
     
-    return record.text === text.toLowerCase();
+    return typeof text === "string" && record.text === text.toLowerCase();
 };

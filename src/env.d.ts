@@ -10,3 +10,5 @@ declare module "*.css?url" {
   const src: string;
   export default src;
 }
+
+declare const __CURSOR_URL__: string

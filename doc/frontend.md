@@ -147,13 +147,7 @@ const routes = [
 
 ### 自定义光标
 
-仅在前台 `.app-layout` 内生效，后台使用系统光标：
-
-```css
-.app-layout.has-mouse-pointer * { cursor: none !important; }
-```
-
-前台通过 `pointermove` 判断当前输入设备。鼠标移动时显示自定义光标，触控输入时隐藏，兼容带触屏的电脑。
+Vite 将 `public/images/cursor.png` 缩放成 32×32 像素的内联 PNG。前台布局使用 CSS 原生光标，热点位于左上角。图片不可用时浏览器恢复系统光标。输入框、登录页和管理后台保留原生交互。
 
 ### 布局分离
 
@@ -172,25 +166,9 @@ const routes = [
 
 ### Axios 拦截器 (main.ts)
 
-全局请求拦截器自动注入 JWT Token，响应拦截器处理 401 自动跳转登录页。
+仅为站内 `/api/` 请求附加 JWT。401 响应会清除本地令牌并跳转到登录页。管理页读取使用独立的查询参数，以免命中匿名页面的缓存。
 
-```typescript
-axios.interceptors.request.use((config) => {
-  const token = localStorage.getItem('upload_token')
-  if (token) config.headers.Authorization = `Bearer ${token}`
-  return config
-})
-axios.interceptors.response.use(
-  (res) => res,
-  (err) => {
-    if (err.response?.status === 401) {
-      localStorage.removeItem('upload_token')
-      router.push('/login')
-    }
-    return Promise.reject(err)
-  }
-)
-```
+前台组件通过 `composables/siteConfig.ts` 共享站点和服务器配置请求，按语言区分。页面刷新或管理端保存设置后重新加载。失败时允许重试，首页使用默认内容。代码高亮由后端执行，主题 CSS 在进入文章和编辑页时加载。
 
 ### 上传示例
 
